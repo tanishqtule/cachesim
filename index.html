@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>cachesim: watch a CPU cache work</title>
+  <meta name="description" content="An interactive set-associative CPU cache simulator. Step through memory accesses and see hits, misses, evictions and the 3C miss breakdown.">
+  <link rel="stylesheet" href="fonts.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1 class="wordmark">cachesim</h1>
+    <p class="lede">Step through memory accesses and watch a CPU cache decide what to keep.</p>
+    <a class="repo" href="https://github.com/tanishqtule/cachesim">Source on GitHub</a>
+  </header>
+
+  <section class="address" aria-labelledby="addr-heading">
+    <h2 id="addr-heading" class="visually-hidden">Current address</h2>
+    <div class="pins" id="pins" aria-hidden="true"></div>
+    <div class="fields" id="fields" aria-hidden="true"></div>
+    <div class="readout" aria-live="polite">
+      <span class="op" id="op">–</span>
+      <span class="hex" id="hex">Press Step to make the first access</span>
+      <span class="verdict" id="verdict"></span>
+    </div>
+  </section>
+
+  <main class="layout">
+    <aside class="panel controls" aria-label="Settings">
+      <h2>Cache</h2>
+      <div class="grid2">
+        <label>Size
+          <select id="size">
+            <option value="128">128 B</option><option value="256">256 B</option>
+            <option value="512" selected>512 B</option><option value="1024">1 KB</option>
+            <option value="4096">4 KB</option><option value="32768">32 KB</option>
+          </select>
+        </label>
+        <label>Block
+          <select id="block">
+            <option value="4">4 B</option><option value="8">8 B</option>
+            <option value="16" selected>16 B</option><option value="32">32 B</option><option value="64">64 B</option>
+          </select>
+        </label>
+        <label>Associativity
+          <select id="ways">
+            <option value="1" selected>Direct-mapped</option><option value="2">2-way</option>
+            <option value="4">4-way</option><option value="8">8-way</option><option value="0">Fully associative</option>
+          </select>
+        </label>
+        <label>Replacement
+          <select id="policy">
+            <option value="LRU" selected>LRU</option><option value="PLRU">Pseudo-LRU (tree)</option><option value="FIFO">FIFO</option><option value="RANDOM">Random</option>
+          </select>
+        </label>
+        <label>Writes
+          <select id="write">
+            <option value="WB" selected>Write-back</option><option value="WT">Write-through</option>
+          </select>
+        </label>
+        <label>Address width
+          <select id="abits">
+            <option value="32" selected>32-bit</option><option value="16">16-bit</option>
+          </select>
+        </label>
+      </div>
+      <p class="error" id="config-error" role="alert"></p>
+
+      <h2>Access pattern</h2>
+      <label>Preset
+        <select id="preset"></select>
+      </label>
+      <p class="idea" id="idea"></p>
+      <details>
+        <summary>Edit or paste a trace</summary>
+        <label class="visually-hidden" for="trace">Trace</label>
+        <textarea id="trace" rows="8" spellcheck="false"></textarea>
+        <p class="hint">One access per line: <code>R 0x1f40</code> or <code>W 8000</code>. Valgrind Lackey <code>L</code>/<code>S</code> lines work too.</p>
+        <button type="button" id="load-trace" class="quiet">Use this trace</button>
+        <p class="error" id="trace-error" role="alert"></p>
+      </details>
+
+      <h2>Timing</h2>
+      <div class="grid2">
+        <label>Hit time (cycles) <input id="hit-cycles" type="number" min="1" value="1"></label>
+        <label>Miss penalty (cycles) <input id="miss-cycles" type="number" min="1" value="100"></label>
+      </div>
+    </aside>
+
+    <section class="panel board" aria-label="Cache contents">
+      <div class="transport">
+        <button type="button" id="step" class="primary">Step</button>
+        <button type="button" id="play">Play</button>
+        <button type="button" id="run">Run to end</button>
+        <button type="button" id="reset" class="quiet">Reset</button>
+        <label class="speed">Speed <input id="speed" type="range" min="1" max="60" value="12"></label>
+        <span class="progress" id="progress"></span>
+        <p class="keys">Keyboard: <kbd>→</kbd> step, <kbd>P</kbd> play or pause, <kbd>E</kbd> run to end, <kbd>R</kbd> reset.
+          <button type="button" id="copy-link" class="link">Copy link to this setup</button>
+          <span id="copied" class="copied" role="status"></span></p>
+      </div>
+      <div class="shape" id="shape"></div>
+      <div class="table-wrap" id="table-wrap">
+        <table class="sets" id="sets"></table>
+      </div>
+      <ol class="log" id="log" aria-label="Recent accesses"></ol>
+    </section>
+
+    <section class="panel stats" aria-label="Results">
+      <div class="rate">
+        <span class="rate-num" id="rate">–</span>
+        <span class="rate-label">hit rate</span>
+      </div>
+      <canvas id="spark" height="56" aria-label="Hit rate over time"></canvas>
+      <dl class="numbers" id="numbers"></dl>
+
+      <h2>Why the misses happened</h2>
+      <div class="three-c" id="threec" role="img"></div>
+      <ul class="legend">
+        <li><i class="sw compulsory"></i>Compulsory: first touch of a block</li>
+        <li><i class="sw capacity"></i>Capacity: cache too small for the working set</li>
+        <li><i class="sw conflict"></i>Conflict: too many blocks wanted the same set</li>
+      </ul>
+
+      <h2>Same trace, other associativities</h2>
+      <div class="sweep" id="sweep"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>A project by Tanishq; most of the code was written with Claude (Anthropic). MIT licensed. Everything runs in your browser.</p>
+  </footer>
+
+  <script src="cache.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

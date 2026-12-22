@@ -1,0 +1,15 @@
+{
+  "name": "cachesim",
+  "version": "0.2.0",
+  "description": "Interactive set-associative CPU cache simulator that runs in the browser",
+  "license": "MIT",
+  "author": "Tanishq",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check cache.js && node --check app.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.63.0"
+  }
+}
